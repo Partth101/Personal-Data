@@ -1,0 +1,36 @@
+[
+  {
+    "name": "Strive Health",
+    "domain": "strivehealth.com",
+    "industry_domain": "healthcare",
+    "customer_facing": false,
+    "what_they_do": "Value-based kidney care",
+    "insight": "Kidney care runs on lab trends and timely chart context, and in nephrology both are harder than they look because labs come from many vendors.",
+    "proof": "I work with 8+ nephrology practices every week. I built LOINC normalization across 4M+ lab observations for cross-vendor trending, and nightly pre-visit pipelines that precompute charts for 1,000+ patients.",
+    "focus": "your kidney care platform",
+    "short_focus": "value-based kidney care"
+  },
+  {
+    "name": "Candid Health",
+    "domain": "candidhealth.com",
+    "industry_domain": "healthcare",
+    "customer_facing": true,
+    "what_they_do": "Claims/RCM automation; hires forward-deployed engineers",
+    "insight": "Claims automation depends on clean data coming out of every customer's EHR, and the fastest way to get there is engineers who sit with customers.",
+    "proof": "That's my current role: engineering point of contact for 8+ practices, owning their FHIR R4/HL7 v2 integrations and shipping LLM pipelines that extract diagnoses, ICD-10 codes and orders at 95% accuracy.",
+    "focus": "forward-deployed engineering and EHR integrations",
+    "short_focus": "forward-deployed engineering"
+  },
+  {
+    "name": "Example Fintech Co",
+    "domain": "example-fintech.com",
+    "industry_domain": "fintech",
+    "customer_facing": false,
+    "what_they_do": "AI agents for bank back-office workflows",
+    "insight": "Agents in banking only earn trust when every action is auditable and they work inside the core systems the bank already runs.",
+    "proof": "I built multi-agent workflows with evals gating every prompt and model change, and integrations that write results back into legacy systems of record.",
+    "focus": "your agent platform",
+    "short_focus": "AI agents for banking operations",
+    "open_role": null
+  }
+]

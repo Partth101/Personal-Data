@@ -1,0 +1,17 @@
+{
+  "name": "Your Name",
+  "background_line": "applied AI engineer, 5+ years in data and AI. Python/Go on AWS, RAG and agents, LLM evals. MS in AI, Your University.",
+  "roles": {
+    "default": "Applied AI Engineer",
+    "customer_facing": "Forward Deployed AI Engineer"
+  },
+  "recruiter_role_family": "applied AI or forward-deployed engineering",
+  "specialty_domains": ["healthcare"],
+  "resumes": {
+    "domain": "/absolute/path/to/Your_Name_Resume_H.pdf",
+    "generic": "/absolute/path/to/Your_Name_Resume_N.pdf",
+    "attach_as": "Your_Name_Resume.pdf"
+  },
+  "linkedin_specialty": "production AI systems (LLM pipelines, integrations, RAG) used by real customers",
+  "signoff_in_body": null
+}

@@ -1,0 +1,32 @@
+[
+  {
+    "first_name": "Alex",
+    "name": "Alex Example",
+    "title": "Chief Technology Officer",
+    "email": "alex@example-company.com",
+    "email_status": "verified",
+    "linkedin": "",
+    "company": "Strive Health",
+    "company_domain": "strivehealth.com"
+  },
+  {
+    "first_name": "Sam",
+    "name": "Sam Example",
+    "title": "Technical Recruiter - SWE and Forward Deployed Engineering",
+    "email": "sam@example-company.com",
+    "email_status": "verified",
+    "linkedin": "",
+    "company": "Candid Health",
+    "company_domain": "candidhealth.com"
+  },
+  {
+    "first_name": "Jordan",
+    "name": "Jordan Example",
+    "title": "Co-Founder & CEO",
+    "email": "jordan@example-fintech.com",
+    "email_status": "verified",
+    "linkedin": "",
+    "company": "Example Fintech Co",
+    "company_domain": "example-fintech.com"
+  }
+]
