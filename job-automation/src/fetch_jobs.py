@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fetch jobs posted in the last N hours from every Greenhouse / Lever / Ashby board in
-data/companies.txt, filter them by config.json, and split the links into batches of 30.
+data/companies.txt, filter titles with src/title_filter.py, and split the links into batches of 30.
 
     ./jobs fetch                  # uses config.json (default: last 24h, US, AI/ML titles)
     ./jobs fetch --hours 48       # widen the window
@@ -175,11 +175,7 @@ def is_us(location: str) -> bool:
     return loc.strip() in ("remote", "(remote)", "remote (remote)", "")   # plain "Remote": keep
 
 
-def title_ok(title: str, keywords: list[str], exclude: list[str]) -> bool:
-    t = title.lower()
-    if any(x.lower() in t for x in exclude):
-        return False
-    return not keywords or any(re.search(rf"\b{re.escape(k.lower())}\b", t) for k in keywords)
+from title_filter import keep as title_tier   # 1 = AI/ML/DS/FDE role, 2 = generic presales (skim), None = drop
 
 
 # ----------------------------------------------------------------------------- main
@@ -215,7 +211,6 @@ def main():
     if a.h1b_only:
         companies = [c for c in companies if (c[0], c[1].lower()) in h1b]
     cutoff = datetime.now(timezone.utc) - timedelta(hours=a.hours)
-    kw, ex = cfg.get("keywords", []), cfg.get("exclude", [])
     us_only = cfg.get("us_only", True)
 
     print(f"Scanning {len(companies):,} job boards for jobs posted in the last {a.hours:g}h "
@@ -227,8 +222,11 @@ def main():
             done += 1
             try:
                 for j in f.result():
-                    if j.posted >= cutoff and title_ok(j.title, kw, ex) and (not us_only or is_us(j.location)):
-                        jobs.append(j)
+                    if j.posted >= cutoff and (not us_only or is_us(j.location)):
+                        tier = title_tier(j.title)
+                        if tier:
+                            j.tier = tier
+                            jobs.append(j)
             except Exception:
                 pass
             if done % 1000 == 0 or done == len(futs):
@@ -247,6 +245,10 @@ def main():
             continue
         seen |= {k1, k2}
         uniq.append(j)
+    # generic Solutions/Sales Engineer, MTS etc. with no AI word in the title: list them for a
+    # human skim, but keep them OUT of the batches so ./jobs auto never submits to them
+    skim = [j for j in uniq if j.tier == 2]
+    uniq = [j for j in uniq if j.tier == 1]
     if cfg.get("h1b_sponsors_first"):
         uniq.sort(key=lambda j: (j.ats, j.slug.lower()) not in h1b)   # stable: keeps newest-first inside
 
@@ -271,6 +273,12 @@ def main():
             tag = f" · H-1B ({h1b[(j.ats, j.slug.lower())]} FY26)" if (j.ats, j.slug.lower()) in h1b else ""
             L.append(f"- **{j.company}** — {j.title} · {j.location or '?'} · "
                      f"{j.posted.astimezone():%b %d %H:%M}{tag} · [link]({j.url})")
+    if skim:
+        L.append(f"\n## Skim only — generic presales / MTS, no AI word in title ({len(skim)}, not in batches)\n")
+        for j in skim:
+            L.append(f"- **{j.company}** — {j.title} · {j.location or '?'} · "
+                     f"{j.posted.astimezone():%b %d %H:%M} · [link]({j.url})")
+    (OUT / "skim.txt").write_text("".join(j.url + "\n" for j in skim))
     (OUT / "history").mkdir(parents=True, exist_ok=True)
     (OUT / "jobs_latest.md").write_text("\n".join(L) + "\n")
     shutil.copy(OUT / "jobs_latest.md", OUT / "history" / f"jobs_{today}.md")
@@ -278,6 +286,7 @@ def main():
     print(f"\nDone in {time.time() - t0:.0f}s: {len(uniq)} jobs -> {n_batches} batches of {size}.")
     print(f"  List:    output/jobs_latest.md")
     print(f"  Batches: output/batches/1.txt ... {n_batches}.txt")
+    print(f"  Skim:    output/skim.txt  ({len(skim)} generic presales roles, never auto-applied)")
     if n_batches:
         print(f"\nNext: ./jobs open 1      (then ./jobs open 2, 3, ... up to {n_batches})")
 

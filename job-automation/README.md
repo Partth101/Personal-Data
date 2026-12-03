@@ -251,15 +251,17 @@ screenshot is in `shots/`; check the company's email before re-applying.
 job-automation/
 ├── jobs                    entry point (bash)
 ├── setup.sh                one-time install
-├── config.json             search keywords / excludes / hours / batch size
+├── config.json             hours / batch size / US-only / H-1B ordering
 ├── data/companies.txt      ~23k job boards (ats slug)
 ├── data/h1b_sponsors.csv   H-1B sponsor tags (USCIS FY2026)
 ├── src/fetch_jobs.py       ./jobs fetch
+├── src/title_filter.py     which job titles to keep (AI/ML/DS/GenAI/FDE)
 ├── src/open_batch.py       ./jobs open   (manual)
 ├── src/auto_apply.py       ./jobs auto   (unattended)
 └── output/                 (git-ignored, created at runtime)
     ├── batches/N.txt       30 links each; after a night run only the leftovers
     ├── jobs_latest.md      readable list of the last fetch
+    ├── skim.txt            generic presales roles to eyeball (never batched / auto-applied)
     ├── applied.csv         every confirmed submission (date, url, note)
     ├── last_run.md         summary of the last unattended run
     ├── runs/<date>/        summary.md + shots/NNN.jpg (form right before Submit)
@@ -273,12 +275,22 @@ Chrome profiles: `~/.jobright-chrome` (manual, port 9222) and `~/.jobright-chrom
 
 ## 9. Customize your search
 
-Edit `config.json`:
+**Which titles are kept** is decided by `src/title_filter.py`:
+
+- `INCLUDE`: keep a title containing any of these as a whole word or phrase (`"ML"` doesn't match "HTML").
+  It covers AI/ML/GenAI, data science and research, and forward-deployed / solutions roles, including
+  newer titles like Inference, RL, Post-training, Evals, Perception, Decision Scientist and Member of Technical Staff.
+- `HARD_EXCLUDE`: always drop (whole words): managers and directors, sales and recruiting, legal, interns,
+  new-grad roles and fellowships, support and front-desk agents, and AI-training gig work.
+- Words that can mean several things (`Agent`, `Field Engineer`, `Sales Engineer`) only count when the
+  title also has an AI signal or an engineering word.
+- Generic Solutions/Sales Engineer roles with no AI word go to `output/skim.txt` and the bottom of
+  `jobs_latest.md`, never into the batches.
+
+Other settings, in `config.json`:
 
 | Setting | Meaning |
 |---|---|
-| `keywords` | Keep a job if its **title** contains any of these as a whole word or phrase (`"ML"` doesn't match "HTML"). |
-| `exclude` | Drop a job if its title contains any of these (e.g. `"sales"`, `" manager"`). |
 | `hours` | How far back to look (default 24). |
 | `batch_size` | Links per batch (default 30). |
 | `us_only` | `true` keeps US and US-remote jobs only. |
@@ -371,7 +383,7 @@ up, log in with "Ubuntu on Xorg" (gear icon on the login screen) and re-run `./j
 ### 11.9 Other
 - `./setup.sh` can't create a virtualenv → `sudo apt install python3-venv`.
 - `permission denied: ./jobs` → `chmod +x jobs setup.sh`.
-- `./jobs fetch` finds very few jobs → `./jobs fetch --hours 48`, or widen `keywords`.
+- `./jobs fetch` finds very few jobs → `./jobs fetch --hours 48`, or add terms to `INCLUDE` in `src/title_filter.py`.
 - Chrome not found → install the `.deb` (section 1) or `export CHROME_PATH=/path/to/chrome`.
 
 ---
@@ -381,7 +393,7 @@ up, log in with "Ubuntu on Xorg" (gear icon on the login screen) and re-run `./j
 **`./jobs fetch`** (`src/fetch_jobs.py`, Python stdlib only) asks each company's **public job-board API**
 for open jobs (Greenhouse `boards-api.greenhouse.io/v1/boards/<slug>/jobs`, Lever
 `api.lever.co/v0/postings/<slug>`, Ashby `api.ashbyhq.com/posting-api/job-board/<slug>`), keeps jobs posted
-within `hours` whose title matches `keywords`, not `exclude`, US-only if set, not already in
+within `hours` whose title passes `src/title_filter.py` (tier-2 generic presales go to `output/skim.txt`), US-only if set, not already in
 `output/applied.csv`; de-duplicates, sorts newest first, writes batches of 30.
 
 **`./jobs open N`** (`src/open_batch.py`, Playwright over the Chrome DevTools Protocol): starts/reuses
