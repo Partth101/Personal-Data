@@ -19,14 +19,15 @@ import re
 
 _BLOCK = re.compile(r"</?(p|div|li|ul|ol|br|h[1-6]|tr|td|section|span)\b[^>]*>", re.I)
 _TAG = re.compile(r"<[^>]+>")
-_SPLIT = re.compile(r"(?<=[.!?;:])\s+|\s*[\n\r\\u2022\\u00b7\\u25aa\\u25cf]\s*|\s{3,}")
+_BULLETS = "".join(map(chr, (0x2022, 0x00B7, 0x25AA, 0x25CF)))   # bullet characters used as list markers
+_SPLIT = re.compile(r"(?<=[.!?;:])\s+|\s*[\n\r" + _BULLETS + r"]\s*|\s{3,}")
 
 
 def sentences(text: str) -> list[str]:
     t = html.unescape(html.unescape(text or ""))          # Greenhouse content is double-escaped
     t = _BLOCK.sub("\n", t)
     t = _TAG.sub(" ", t)
-    t = t.replace("\\u2019", "'").replace("\\u2018", "'").replace("\\u00a0", " ")
+    t = t.replace(chr(0x2019), "'").replace(chr(0x2018), "'").replace(chr(0x00A0), " ")   # curly quotes, nbsp
     # "U.S." / "e.g." would otherwise end a sentence mid-phrase ("Must be a U.S. | Person")
     t = re.sub(r"\bU\.\s?S\.(\s?A\.)?", lambda m: "USA" if m.group(1) else "US", t, flags=re.I)
     t = re.sub(r"\b(e\.g|i\.e|etc|incl|approx)\.", r"\1", t, flags=re.I)
