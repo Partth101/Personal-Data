@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# Single entry point. Usage: ./jobs <command> [options]     (Linux and macOS)
+set -e
+DIR="$(cd "$(dirname "$0")" && pwd)"
+PY="$DIR/.venv/bin/python"
+PROFILE="${JOBRIGHT_CHROME_PROFILE:-$HOME/.jobright-chrome}"          # manual ./jobs open
+AUTO_PROFILE="${JOBRIGHT_AUTO_PROFILE:-$HOME/.jobright-chrome-auto}"   # unattended ./jobs auto
+PORT="${JOBRIGHT_CDP_PORT:-9222}"
+AUTO_PORT="${JOBRIGHT_AUTO_CDP_PORT:-9223}"
+OS="${JOBS_OS:-$(uname -s)}"                                           # Linux | Darwin
+UNIT="job-automation-nightly"
+
+need_setup() { [ -x "$PY" ] || { echo "First run ./setup.sh"; exit 1; }; }
+
+stop_profile() {   # $1 = profile dir. Only that Chrome; any other Chrome is untouched.
+  local pids
+  pids="$(pgrep -f -- "--user-data-dir=$1( |$)" || true)"
+  [ -z "$pids" ] && return 1
+  kill $pids 2>/dev/null || true; sleep 2
+  pids="$(pgrep -f -- "--user-data-dir=$1( |$)" || true)"; [ -n "$pids" ] && kill -9 $pids 2>/dev/null || true
+  return 0
+}
+
+notify() {   # desktop notification, best effort
+  if command -v notify-send >/dev/null 2>&1; then notify-send "$1" "$2" 2>/dev/null || true
+  elif command -v osascript >/dev/null 2>&1; then osascript -e "display notification \"$2\" with title \"$1\"" 2>/dev/null || true
+  fi
+}
+
+keep_awake() {   # run "$@" while preventing sleep/idle
+  if [ "$OS" = Linux ] && command -v systemd-inhibit >/dev/null 2>&1 && systemd-inhibit --what=idle true 2>/dev/null; then
+    systemd-inhibit --what=sleep:idle --who=job-automation --why="nightly job applications" --mode=block "$@"
+  elif command -v caffeinate >/dev/null 2>&1; then
+    caffeinate -dimsu "$@"
+  else
+    "$@"
+  fi
+}
+
+schedule_on() {   # $1 = HH:MM
+  local T="${1:-03:00}" H M
+  H="$((10#${T%%:*}))"; M="$((10#${T##*:}))"
+  mkdir -p "$DIR/output/logs"
+  if [ "$OS" = Darwin ]; then
+    local PL="$HOME/Library/LaunchAgents/com.jobautomation.nightly.plist"
+    cat >"$PL" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.jobautomation.nightly</string>
+  <key>ProgramArguments</key><array><string>$DIR/jobs</string><string>nightly</string></array>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>$H</integer><key>Minute</key><integer>$M</integer></dict>
+  <key>StandardOutPath</key><string>$DIR/output/logs/scheduler.log</string>
+  <key>StandardErrorPath</key><string>$DIR/output/logs/scheduler.log</string>
+</dict></plist>
+PLIST
+    launchctl bootout "gui/$(id -u)" "$PL" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$PL"
+    echo "Scheduled (launchd): ./jobs nightly every day at $T."
+    echo "Wake the Mac 5 min before (once):  sudo pmset repeat wakeorpoweron MTWRFSU $(printf '%02d:%02d:00' $(( (H*60+M+1435)/60%24 )) $(( (H*60+M+1435)%60 )))"
+    return
+  fi
+  # Linux: systemd user timer. Chrome needs your desktop session, so the display variables of the
+  # session you run this from are written into the service.
+  local UD="$HOME/.config/systemd/user"; mkdir -p "$UD"
+  local ENVS="" v
+  for v in DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE; do
+    [ -n "${!v}" ] && ENVS+="Environment=$v=${!v}"$'\n'
+  done
+  [ -z "$DISPLAY$WAYLAND_DISPLAY" ] && echo "WARNING: no DISPLAY/WAYLAND_DISPLAY here. Run this from a terminal inside your desktop session, or Chrome can't open at night."
+  cat >"$UD/$UNIT.service" <<UNITF
+[Unit]
+Description=Job automation: fetch jobs, autofill with Jobright, submit
+
+[Service]
+Type=oneshot
+WorkingDirectory=$DIR
+ExecStart=$DIR/jobs nightly
+${ENVS}TimeoutStartSec=8h
+UNITF
+  cat >"$UD/$UNIT.timer" <<UNITF
+[Unit]
+Description=Run job automation every day at $T
+
+[Timer]
+OnCalendar=*-*-* $(printf '%02d:%02d:00' "$H" "$M")
+Persistent=false
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
+UNITF
+  systemctl --user daemon-reload
+  systemctl --user enable --now "$UNIT.timer"
+  echo "Scheduled (systemd user timer): ./jobs nightly every day at $T."
+  systemctl --user list-timers "$UNIT.timer" --no-pager 2>/dev/null | head -3 || true
+  echo "Keep the laptop plugged in, logged in, and not suspended overnight (README: 'Ubuntu power settings')."
+}
+
+schedule_off() {
+  if [ "$OS" = Darwin ]; then
+    local PL="$HOME/Library/LaunchAgents/com.jobautomation.nightly.plist"
+    launchctl bootout "gui/$(id -u)" "$PL" 2>/dev/null || true; rm -f "$PL"
+  else
+    systemctl --user disable --now "$UNIT.timer" 2>/dev/null || true
+    rm -f "$HOME/.config/systemd/user/$UNIT.timer" "$HOME/.config/systemd/user/$UNIT.service"
+    systemctl --user daemon-reload 2>/dev/null || true
+  fi
+  echo "Nightly run removed."
+}
+
+schedule_status() {
+  if [ "$OS" = Darwin ]; then
+    launchctl print "gui/$(id -u)/com.jobautomation.nightly" 2>/dev/null | grep -E "state|Hour|Minute" || echo "Not scheduled."
+  else
+    systemctl --user list-timers "$UNIT.timer" --no-pager 2>/dev/null | grep -q "$UNIT" \
+      && systemctl --user list-timers "$UNIT.timer" --no-pager | head -2 || echo "Not scheduled."
+  fi
+}
+
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  fetch)  need_setup; exec "$PY" "$DIR/src/fetch_jobs.py" "$@" ;;
+  open)   need_setup; exec "$PY" "$DIR/src/open_batch.py" "$@" ;;
+  auto)   need_setup; exec "$PY" "$DIR/src/auto_apply.py" "$@" ;;
+  nightly)
+    # what the schedule runs: keep the machine awake, fetch, then auto-apply. Log: output/logs/
+    need_setup; mkdir -p "$DIR/output/logs"
+    LOG="$DIR/output/logs/nightly_$(date +%Y-%m-%d).log"
+    rc=0
+    {
+      echo "=== nightly run $(date) ==="
+      keep_awake "$PY" "$DIR/src/fetch_jobs.py" && keep_awake "$PY" "$DIR/src/auto_apply.py" "$@"
+    } >>"$LOG" 2>&1 || rc=$?
+    echo "=== finished $(date), exit $rc ===" >>"$LOG"
+    if [ $rc -eq 0 ]; then notify "Job automation finished" "$(sed -n '3,5p' "$DIR/output/last_run.md" 2>/dev/null | tr '\n' ' ')"
+    else notify "Job automation FAILED" "See $LOG"; fi
+    exit $rc ;;
+  schedule)
+    case "${1:-on}" in
+      off) schedule_off ;;
+      status) schedule_status ;;
+      on) schedule_on "${2:-03:00}" ;;
+      *) schedule_on "$1" ;;          # ./jobs schedule 02:30
+    esac ;;
+  applied)
+    [ -f "$DIR/output/applied.csv" ] || { echo "Nothing submitted yet."; exit 0; }
+    echo "Total submitted: $(($(wc -l <"$DIR/output/applied.csv") - 1))"
+    tail -n "${1:-20}" "$DIR/output/applied.csv" ;;
+  last) cat "$DIR/output/last_run.md" 2>/dev/null || echo "No unattended run yet." ;;
+  list)
+    ls "$DIR/output/batches/"*.txt >/dev/null 2>&1 || { echo "No batches yet. Run ./jobs fetch"; exit 0; }
+    for f in $(ls "$DIR/output/batches/" | sort -n); do
+      printf "  batch %-4s %3s jobs   ./jobs open %s\n" "${f%.txt}" "$(grep -c '^http' "$DIR/output/batches/$f")" "${f%.txt}"
+    done
+    echo "Full list: output/jobs_latest.md" ;;
+  stop-chrome)
+    stop_profile "$PROFILE" && echo "Stopped the manual automation Chrome." || echo "Manual automation Chrome is not running."
+    stop_profile "$AUTO_PROFILE" && echo "Stopped the unattended Chrome." || true ;;
+  reset-chrome)
+    stop_profile "$PROFILE" || true
+    if [ -d "$PROFILE" ]; then
+      BK="$PROFILE.broken-$(date +%Y%m%d-%H%M%S)"
+      mv "$PROFILE" "$BK"
+      echo "Moved the old automation profile to $BK (delete it once things work)."
+    fi
+    echo "Next: ./jobs open 1  -> a fresh Chrome opens; install Jobright there and log in, then run it again."
+    echo "Then: ./jobs auto --reclone   (copies the fixed profile for the unattended run)" ;;
+  doctor)
+    echo "OS:              $OS"
+    echo "Python venv:     $([ -x "$PY" ] && "$PY" --version || echo 'MISSING - run ./setup.sh')"
+    [ -x "$PY" ] && echo "Playwright:      $("$PY" -c 'import importlib.metadata as m; print(m.version("playwright"))' 2>/dev/null || echo MISSING)"
+    echo "rsync:           $(command -v rsync || echo 'MISSING - sudo apt install rsync')"
+    [ "$OS" = Linux ] && echo "Display:         ${WAYLAND_DISPLAY:+wayland:$WAYLAND_DISPLAY }${DISPLAY:+x11:$DISPLAY}${DISPLAY:-${WAYLAND_DISPLAY:-NONE (run from your desktop session)}}"
+    [ -x "$PY" ] && "$PY" - <<PYEOF 2>/dev/null || true
+import sys; sys.path.insert(0, "$DIR/src")
+import open_batch as o
+from pathlib import Path
+try: print("Chrome:         ", o.find_chrome())
+except SystemExit as e: print("Chrome:          NOT FOUND -", e)
+print("Manual profile: ", o.PROFILE_DIR, "(exists)" if o.PROFILE_DIR.exists() else "(not created yet: run ./jobs open 1)")
+print("Jobright:       ", "installed" if o.jobright_installed() else "NOT installed in the manual automation Chrome")
+print("Debug port $PORT: ", "open (manual Chrome running)" if o._port_open() else "closed")
+a = Path("$AUTO_PROFILE")
+print("Auto profile:   ", a, "(exists)" if a.exists() else "(created on first ./jobs auto)")
+PYEOF
+    echo "Batches:         $(ls "$DIR/output/batches/" 2>/dev/null | wc -l | tr -d ' ')"
+    echo "Submitted total: $([ -f "$DIR/output/applied.csv" ] && echo $(($(wc -l <"$DIR/output/applied.csv") - 1)) || echo 0)"
+    echo "Schedule:        $(schedule_status | head -2 | tr '\n' ' ')" ;;
+  validate-companies) need_setup; exec "$PY" "$DIR/src/validate_boards.py" "$@" ;;
+  help|-h|--help|*)
+    cat <<USAGE
+Usage: ./jobs <command>
+
+Manual (you review and submit):
+  fetch                 Get jobs posted in the last 24h and split them into batches of 30
+                          --hours 48    look further back
+                          --h1b-only    only companies that sponsored H-1B visas (FY2026)
+  list                  Show the current batches (after a night run: only what is left)
+  open <N>              Open batch N in Chrome, go to each application form, click Jobright autofill
+                          --background  don't take over your screen while it fills
+
+Unattended (fills AND submits):
+  auto                  All batches, 30 tabs at a time: autofill, Submit, confirm, close Chrome, next 30.
+                        Submitted jobs are removed from the batches; the rest stay for ./jobs open
+                          --dry-run        everything except clicking Submit
+                          --max-submits N  stop submitting after N
+                          --limit N        only the first N jobs (testing)
+                          --reclone        re-copy your Jobright profile into the unattended profile
+  nightly               fetch + auto with logs in output/logs/ (what the schedule runs)
+  schedule [HH:MM|off|status]   Run ./jobs nightly daily (default 03:00): systemd timer / launchd
+  last                  Summary of the last unattended run
+  applied [N]           Total submitted + the last N submissions
+
+Maintenance:
+  doctor                Check Python, Chrome, Jobright, profiles, display, schedule
+  stop-chrome           Close the automation Chromes (not your normal Chrome)
+  reset-chrome          Start over with a fresh automation profile (fixes a signed-out / no-Jobright Chrome)
+USAGE
+    ;;
+esac
