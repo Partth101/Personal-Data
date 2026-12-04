@@ -1,7 +1,8 @@
 # Job Automation
 
-Finds every AI/ML job posted in the last 24 hours across about 23,000 company job boards
-(Greenhouse, Lever, Ashby) and applies with the **Jobright** Chrome extension. Two ways to use it:
+Finds every new AI/ML job across about 23,000 company job boards (Greenhouse, Lever, Ashby) plus
+Indeed (which adds Workday and big-company career sites), and applies with the **Jobright** Chrome
+extension. Each job is listed once: later fetches skip what an earlier fetch already listed. Two ways to use it:
 
 | Mode | Command | What happens |
 |---|---|---|
@@ -103,7 +104,7 @@ cd ~/Personal-Data/job-automation
 ```
 
 `setup.sh` creates `.venv/` with Playwright (it drives your installed Chrome, no extra browser download)
-and warns if `rsync` or a desktop display is missing. Python 3.9+ is needed (Ubuntu 22.04 has 3.10).
+and warns if `rsync` or a desktop display is missing. Python 3.10+ is needed (Ubuntu 22.04 has 3.10, 24.04 has 3.12).
 
 ---
 
@@ -257,6 +258,7 @@ job-automation/
 ├── data/companies.txt      ~23k job boards (ats slug)
 ├── data/h1b_sponsors.csv   H-1B sponsor tags (USCIS FY2026)
 ├── src/fetch_jobs.py       ./jobs fetch
+├── src/fetch_indeed.py     ./jobs fetch, second source: Indeed (via python-jobspy)
 ├── src/title_filter.py     which job titles to keep (AI/ML/DS/GenAI/FDE)
 ├── src/open_batch.py       ./jobs open   (manual)
 ├── src/auto_apply.py       ./jobs auto   (unattended)
@@ -264,7 +266,9 @@ job-automation/
     ├── batches/N.txt       30 links each; after a night run only the leftovers
     ├── jobs_latest.md      readable list of the last fetch
     ├── skim.txt            generic presales roles to eyeball (never batched / auto-applied)
+    ├── other/N.txt         Indeed jobs on Workday / company career sites: apply by hand, never auto
     ├── seen.csv            every job any fetch listed (so the next fetch shows only new ones)
+    ├── discovered_companies.txt  boards found through Indeed, scanned like data/companies.txt
     ├── applied.csv         every confirmed submission (date, url, note)
     ├── last_run.md         summary of the last unattended run
     ├── runs/<date>/        summary.md + shots/NNN.jpg (form right before Submit)
@@ -386,7 +390,7 @@ up, log in with "Ubuntu on Xorg" (gear icon on the login screen) and re-run `./j
 ### 11.9 Other
 - `./setup.sh` can't create a virtualenv → `sudo apt install python3-venv`.
 - `permission denied: ./jobs` → `chmod +x jobs setup.sh`.
-- `./jobs fetch` finds very few jobs → `./jobs fetch --hours 48`, or add terms to `INCLUDE` in `src/title_filter.py`.
+- `./jobs fetch` finds very few jobs → check the `Indeed:` lines in its output (if it says "skipped", re-run `./setup.sh`), or add terms to `INCLUDE` in `src/title_filter.py`. To backfill once after a break: `./jobs fetch --hours 168` (seen jobs still won't repeat).
 - Chrome not found → install the `.deb` (section 1) or `export CHROME_PATH=/path/to/chrome`.
 
 ---
@@ -398,6 +402,15 @@ for open jobs (Greenhouse `boards-api.greenhouse.io/v1/boards/<slug>/jobs`, Leve
 `api.lever.co/v0/postings/<slug>`, Ashby `api.ashbyhq.com/posting-api/job-board/<slug>`), keeps jobs posted
 within `hours` whose title passes `src/title_filter.py` (tier-2 generic presales go to `output/skim.txt`), US-only if set, not already in
 `output/applied.csv` or `output/seen.csv`; de-duplicates, sorts newest first, writes batches of 30.
+
+Then (`src/fetch_indeed.py`, `"indeed": true` in `config.json`, skip with `--no-indeed`) it runs ~18 AI/ML
+searches on Indeed through the open-source `python-jobspy` library, follows short/tracking links to the
+real job page, and applies the same title filter. Indeed jobs on Greenhouse/Lever/Ashby join the normal
+batches, and their board is added to `output/discovered_companies.txt` so the main scan covers it from
+then on. Jobs on Workday, iCIMS, Avature, Oracle, Google/Amazon/Microsoft/Apple career sites etc. go to
+`output/other/N.txt` and a section of `jobs_latest.md`: open them with `./jobs open output/other/1.txt`.
+They are **never** put in the unattended batches (Workday needs an account per company; other sites are
+untested). LinkedIn is not used: it blocks unauthenticated scraping after ~10 results.
 
 **`./jobs open N`** (`src/open_batch.py`, Playwright over the Chrome DevTools Protocol): starts/reuses
 Chrome with `--remote-debugging-port=9222 --user-data-dir=~/.jobright-chrome`, opens all links, lands on

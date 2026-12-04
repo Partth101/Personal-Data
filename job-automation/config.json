@@ -1,7 +1,8 @@
 {
-  "_help": "hours = how far back to look (jobs listed by an earlier fetch are skipped, so 72 still gives only new jobs each day); batch_size = links per batch. The job-title filter (which AI/ML/DS/GenAI/FDE titles to keep or drop) lives in src/title_filter.py.",
+  "_help": "hours = how far back to look (jobs listed by an earlier fetch are skipped, so 72 still gives only new jobs each day); batch_size = links per batch. The job-title filter (which AI/ML/DS/GenAI/FDE titles to keep or drop) lives in src/title_filter.py. indeed = also search Indeed (Workday/company career sites go to output/other/, Greenhouse/Lever/Ashby ones join the batches); indeed_terms overrides the search terms.",
   "hours": 72,
   "batch_size": 30,
   "us_only": true,
-  "h1b_sponsors_first": false
+  "h1b_sponsors_first": false,
+  "indeed": true
 }

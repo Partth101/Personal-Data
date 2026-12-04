@@ -431,6 +431,8 @@ def main():
         asyncio.run(probe(a.probe))
     elif a.batch:
         f = Path(os.path.expanduser(a.batch))
+        if not f.exists() and (ROOT / a.batch).exists():
+            f = ROOT / a.batch                       # e.g. output/other/1.txt from any directory
         if not f.exists() and a.batch.isdigit():
             f = BATCHES_DIR / f"{a.batch}.txt"
         if not f.exists():
