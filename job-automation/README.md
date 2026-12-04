@@ -216,7 +216,9 @@ gsettings set org.gnome.desktop.screensaver lock-enabled false
 ```
 
 Jobs that were submitted are recorded in `output/applied.csv`; `./jobs fetch` and `./jobs auto` skip
-them from then on, so you never get them again.
+them from then on, so you never get them again. Every job a fetch lists is also recorded in
+`output/seen.csv`, so the next day's fetch only shows new ones. Links a night run left unsubmitted are
+saved to `output/history/unapplied_before_<date>.txt` before the next fetch replaces the batches.
 
 ---
 
@@ -262,6 +264,7 @@ job-automation/
     ├── batches/N.txt       30 links each; after a night run only the leftovers
     ├── jobs_latest.md      readable list of the last fetch
     ├── skim.txt            generic presales roles to eyeball (never batched / auto-applied)
+    ├── seen.csv            every job any fetch listed (so the next fetch shows only new ones)
     ├── applied.csv         every confirmed submission (date, url, note)
     ├── last_run.md         summary of the last unattended run
     ├── runs/<date>/        summary.md + shots/NNN.jpg (form right before Submit)
@@ -291,7 +294,7 @@ Other settings, in `config.json`:
 
 | Setting | Meaning |
 |---|---|
-| `hours` | How far back to look (default 24). |
+| `hours` | How far back to look (default 72). Jobs an earlier fetch already listed are skipped (`output/seen.csv`), so a daily run still shows only new jobs; the wider window just covers a missed night. `--include-seen` shows everything again. |
 | `batch_size` | Links per batch (default 30). |
 | `us_only` | `true` keeps US and US-remote jobs only. |
 | `h1b_sponsors_first` | `true` puts companies that sponsor H-1B visas first. |
@@ -394,7 +397,7 @@ up, log in with "Ubuntu on Xorg" (gear icon on the login screen) and re-run `./j
 for open jobs (Greenhouse `boards-api.greenhouse.io/v1/boards/<slug>/jobs`, Lever
 `api.lever.co/v0/postings/<slug>`, Ashby `api.ashbyhq.com/posting-api/job-board/<slug>`), keeps jobs posted
 within `hours` whose title passes `src/title_filter.py` (tier-2 generic presales go to `output/skim.txt`), US-only if set, not already in
-`output/applied.csv`; de-duplicates, sorts newest first, writes batches of 30.
+`output/applied.csv` or `output/seen.csv`; de-duplicates, sorts newest first, writes batches of 30.
 
 **`./jobs open N`** (`src/open_batch.py`, Playwright over the Chrome DevTools Protocol): starts/reuses
 Chrome with `--remote-debugging-port=9222 --user-data-dir=~/.jobright-chrome`, opens all links, lands on

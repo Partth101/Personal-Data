@@ -196,12 +196,39 @@ def load_h1b() -> dict[tuple[str, str], int]:
             for r in csv.DictReader(open(f))}
 
 
+SEEN = OUT / "seen.csv"
+
+
+def job_key(j) -> str:
+    return f"{j.company.lower()}|" + re.sub(r"\s+", " ", j.title.lower()).strip()
+
+
+def load_seen() -> set[str]:
+    """URLs + company|title keys listed by any earlier fetch."""
+    if not SEEN.exists():
+        return set()
+    with SEEN.open() as f:
+        return {k for r in csv.DictReader(f) for k in (r["url"], r["key"]) if k}
+
+
+def save_seen(jobs: list, day: str) -> None:
+    new = not SEEN.exists()
+    with SEEN.open("a", newline="") as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(["first_listed", "url", "key"])
+        for j in jobs:
+            w.writerow([day, j.url, job_key(j)])
+
+
 def main():
     cfg = json.load(open(ROOT / "config.json"))
     ap = argparse.ArgumentParser(description="Fetch recent jobs and split them into batches.")
     ap.add_argument("--hours", type=float, default=cfg.get("hours", 24))
     ap.add_argument("--h1b-only", action="store_true", help="only H-1B sponsoring companies")
     ap.add_argument("--limit", type=int, default=0, help="scan only the first N boards (quick test)")
+    ap.add_argument("--include-seen", action="store_true",
+                    help="also list jobs an earlier fetch already listed (ignores output/seen.csv)")
     a = ap.parse_args()
 
     companies = load_companies()
@@ -235,18 +262,25 @@ def main():
 
     # de-duplicate (same link, or same company + title), newest first
     # ...and skip anything already submitted by ./jobs auto (output/applied.csv)
+    # ...and anything an earlier fetch already listed (output/seen.csv), so a wide look-back window
+    # (default 72h: survives a missed night, catches late-indexed boards) still shows each job ONCE
     seen, uniq = set(), []
     if (OUT / "applied.csv").exists():
         with (OUT / "applied.csv").open() as f:
             seen |= {r["url"] for r in csv.DictReader(f)}
+    ledger = load_seen()
+    n_before = len(jobs)
+    if not a.include_seen:
+        seen |= ledger
     for j in sorted(jobs, key=lambda j: j.posted, reverse=True):
-        k1, k2 = j.url, (j.company.lower(), re.sub(r"\s+", " ", j.title.lower()).strip())
+        k1, k2 = j.url, job_key(j)
         if k1 in seen or k2 in seen:
             continue
         seen |= {k1, k2}
         uniq.append(j)
     # generic Solutions/Sales Engineer, MTS etc. with no AI word in the title: list them for a
     # human skim, but keep them OUT of the batches so ./jobs auto never submits to them
+    n_already = n_before - len(uniq)
     skim = [j for j in uniq if j.tier == 2]
     uniq = [j for j in uniq if j.tier == 1]
     if cfg.get("h1b_sponsors_first"):
@@ -255,7 +289,15 @@ def main():
     # batches
     size = int(cfg.get("batch_size", 30))
     bdir = OUT / "batches"
+    today = datetime.now().strftime("%Y-%m-%d")
     if bdir.exists():
+        # links the last run left unsubmitted won't come back (they are in seen.csv): keep a copy
+        left = [l.strip() for f in sorted(bdir.glob("*.txt")) for l in f.read_text().splitlines()
+                if l.strip().startswith("http")]
+        if left:
+            (OUT / "history").mkdir(parents=True, exist_ok=True)
+            with (OUT / "history" / f"unapplied_before_{today}.txt").open("a") as f:
+                f.write("".join(u + "\n" for u in left))
         shutil.rmtree(bdir)
     bdir.mkdir(parents=True)
     n_batches = 0
@@ -263,10 +305,11 @@ def main():
         n_batches += 1
         (bdir / f"{n_batches}.txt").write_text("\n".join(j.url for j in uniq[i:i + size]) + "\n")
 
+    save_seen(uniq + skim, today)
+
     # readable list
-    today = datetime.now().strftime("%Y-%m-%d")
-    L = [f"# Jobs posted in the last {a.hours:g}h — fetched {datetime.now():%Y-%m-%d %H:%M}",
-         f"_{len(uniq)} jobs · {n_batches} batches of {size} · open a batch with `./jobs open <number>`_", ""]
+    L = [f"# New jobs posted in the last {a.hours:g}h — fetched {datetime.now():%Y-%m-%d %H:%M}",
+         f"_{len(uniq)} new jobs ({n_already} skipped: listed by an earlier fetch, submitted, or duplicate) · {n_batches} batches of {size} · open a batch with `./jobs open <number>`_", ""]
     for b in range(n_batches):
         L.append(f"\n## Batch {b + 1}  —  `./jobs open {b + 1}`\n")
         for j in uniq[b * size:(b + 1) * size]:
@@ -283,9 +326,10 @@ def main():
     (OUT / "jobs_latest.md").write_text("\n".join(L) + "\n")
     shutil.copy(OUT / "jobs_latest.md", OUT / "history" / f"jobs_{today}.md")
 
-    print(f"\nDone in {time.time() - t0:.0f}s: {len(uniq)} jobs -> {n_batches} batches of {size}.")
+    print(f"\nDone in {time.time() - t0:.0f}s: {len(uniq)} new jobs -> {n_batches} batches of {size} "
+          f"({n_already} skipped: already listed by an earlier fetch, submitted, or duplicate).")
     print(f"  List:    output/jobs_latest.md")
-    print(f"  Batches: output/batches/1.txt ... {n_batches}.txt")
+    print(f"  Batches: output/batches/1.txt ... {n_batches}.txt" if n_batches else "  Batches: none (no new jobs)")
     print(f"  Skim:    output/skim.txt  ({len(skim)} generic presales roles, never auto-applied)")
     if n_batches:
         print(f"\nNext: ./jobs open 1      (then ./jobs open 2, 3, ... up to {n_batches})")
