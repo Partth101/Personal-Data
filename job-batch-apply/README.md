@@ -146,6 +146,7 @@ Edit `config.json`:
 | `batch_size` | Links per batch (default 30). |
 | `us_only` | `true` keeps US and US-remote jobs only. Set it to `false` for every location. |
 | `h1b_sponsors_first` | `true` puts companies that sponsor H-1B visas at the top of the batches. |
+| `exclude_ineligible` | `false` turns off the description check that drops jobs needing US citizenship / a green card / a clearance, or with no visa sponsorship (default `true`). |
 
 Example for a frontend developer: `"keywords": ["Frontend", "Front End", "React", "UI Engineer"]` and
 remove `"designer"` from `exclude` if you want design-engineer roles.
@@ -273,6 +274,14 @@ Run `chmod +x jobs setup.sh`. Git sometimes drops the executable flag.
 - Keeps jobs posted in the last `hours`, whose title matches your keywords, that aren't excluded,
   and that are in the US if `us_only` is on. It removes duplicates, sorts newest first and writes
   `output/batches/N.txt` files of 30 links.
+- Drops jobs whose **description** says the role needs **US citizenship, permanent residency / a green
+  card, "US person" status or a security clearance** (unless the clearance is "preferred" / "a plus"), or
+  offers **no visa sponsorship** ("unable to sponsor", "without sponsorship now or in the future", ...).
+  This is done by `src/eligibility.py`, phrase by phrase within one sentence, so equal-opportunity text
+  ("without regard to … citizenship status") and "sponsorship is available" lines don't count. Lever and
+  Ashby send descriptions with the job list; for Greenhouse it asks for each remaining job's description
+  (about one extra minute). Every dropped job goes to `output/excluded.md` with the sentence that ruled
+  it out; if a description can't be downloaded, the job is kept. `python3 src/eligibility.py` runs its self-test.
 - Tags companies found in `data/h1b_sponsors.csv` (3,242 boards matched to the public USCIS FY2026
   H-1B employer data, with approval counts).
 

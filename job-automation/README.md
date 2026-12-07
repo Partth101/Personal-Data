@@ -260,12 +260,14 @@ job-automation/
 ├── src/fetch_jobs.py       ./jobs fetch
 ├── src/fetch_indeed.py     ./jobs fetch, second source: Indeed (via python-jobspy)
 ├── src/title_filter.py     which job titles to keep (AI/ML/DS/GenAI/FDE)
+├── src/eligibility.py      drops jobs needing US citizenship / green card / clearance, or with no sponsorship
 ├── src/open_batch.py       ./jobs open   (manual)
 ├── src/auto_apply.py       ./jobs auto   (unattended)
 └── output/                 (git-ignored, created at runtime)
     ├── batches/N.txt       30 links each; after a night run only the leftovers
     ├── jobs_latest.md      readable list of the last fetch
     ├── skim.txt            generic presales roles to eyeball (never batched / auto-applied)
+    ├── excluded.md         jobs dropped by the description check, with the sentence that ruled them out
     ├── other/N.txt         Indeed jobs on Workday / company career sites: apply by hand, never auto
     ├── seen.csv            every job any fetch listed (so the next fetch shows only new ones)
     ├── discovered_companies.txt  boards found through Indeed, scanned like data/companies.txt
@@ -285,14 +287,31 @@ Chrome profiles: `~/.jobright-chrome` (manual, port 9222) and `~/.jobright-chrom
 **Which titles are kept** is decided by `src/title_filter.py`:
 
 - `INCLUDE`: keep a title containing any of these as a whole word or phrase (`"ML"` doesn't match "HTML").
-  It covers AI/ML/GenAI, data science and research, and forward-deployed / solutions roles, including
+  It covers AI/ML/GenAI, data science and research, forward-deployed / solutions roles, document AI /
+  information extraction, and clinical / health data engineering, including
   newer titles like Inference, RL, Post-training, Evals, Perception, Decision Scientist and Member of Technical Staff.
 - `HARD_EXCLUDE`: always drop (whole words): managers and directors, sales and recruiting, legal, interns,
   new-grad roles and fellowships, support and front-desk agents, and AI-training gig work.
 - Words that can mean several things (`Agent`, `Field Engineer`, `Sales Engineer`) only count when the
   title also has an AI signal or an engineering word.
+- `Consultant` titles count only with an AI word ("Senior Consultant, GenAI" yes, "Senior Consultant" no).
 - Generic Solutions/Sales Engineer roles with no AI word go to `output/skim.txt` and the bottom of
   `jobs_latest.md`, never into the batches.
+
+**Which jobs are dropped for eligibility** is decided by `src/eligibility.py`, from the job description
+(Lever and Ashby send it with the job list; for Greenhouse `./jobs fetch` asks for each remaining job's
+description, about one extra minute). A job is dropped when a sentence says it:
+
+- needs **US citizenship, permanent residency / a green card**, or **"US person"** status;
+- needs a **security clearance** (active / Top Secret / TS/SCI / polygraph; in practice US citizens only),
+  unless the sentence calls it preferred or a plus;
+- offers **no visa sponsorship**: "unable to sponsor", "not eligible for visa sponsorship", "must be
+  authorized to work … without sponsorship now or in the future", "temporary visas … are not eligible".
+
+It matches phrases within one sentence, so equal-opportunity text ("without regard to … citizenship
+status") and positive lines ("Visa sponsorship is available", "may be eligible for sponsorship") don't
+count. Every dropped job is listed in `output/excluded.md` with the sentence that ruled it out. If a
+description can't be downloaded, the job is kept. `python3 src/eligibility.py` runs its self-test.
 
 Other settings, in `config.json`:
 
@@ -302,6 +321,7 @@ Other settings, in `config.json`:
 | `batch_size` | Links per batch (default 30). |
 | `us_only` | `true` keeps US and US-remote jobs only. |
 | `h1b_sponsors_first` | `true` puts companies that sponsor H-1B visas first. |
+| `exclude_ineligible` | `false` turns the description check above off (default `true`). |
 
 Companies: `data/companies.txt`, one `ats slug` per line, e.g. `greenhouse acme`
 (from `https://job-boards.greenhouse.io/acme`), `lever acme`, `ashby acme`. Lever slugs are case-sensitive.
