@@ -45,6 +45,7 @@ class Job:
     slug: str
     url: str
     posted: datetime
+    text: str = ""          # job description (Lever/Ashby: from the list; Greenhouse: fetched later)
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -105,7 +106,10 @@ def fetch_lever(slug: str) -> list[Job]:
         loc = cat.get("location", "") or ", ".join(cat.get("allLocations") or [])
         if (j.get("workplaceType") or "") == "remote" and "remote" not in loc.lower():
             loc = f"{loc} (Remote)".strip()
-        out.append(Job(nice_name(slug), j.get("text", ""), loc, "lever", slug, j["hostedUrl"], posted))
+        text = " ".join([j.get("descriptionPlain") or j.get("description") or ""]
+                        + [f"{x.get('text', '')}: {x.get('content', '')}" for x in j.get("lists") or []]
+                        + [j.get("additionalPlain") or j.get("additional") or ""])
+        out.append(Job(nice_name(slug), j.get("text", ""), loc, "lever", slug, j["hostedUrl"], posted, text))
     return out
 
 
@@ -122,11 +126,27 @@ def fetch_ashby(slug: str) -> list[Job]:
         loc = j.get("location", "") or ""
         if j.get("isRemote") and "remote" not in loc.lower():
             loc = f"{loc} (Remote)".strip()
-        out.append(Job(nice_name(slug), j.get("title", ""), loc, "ashby", slug, url, posted))
+        text = j.get("descriptionPlain") or j.get("descriptionHtml") or ""
+        out.append(Job(nice_name(slug), j.get("title", ""), loc, "ashby", slug, url, posted, text))
     return out
 
 
 FETCHERS = {"greenhouse": fetch_greenhouse, "lever": fetch_lever, "ashby": fetch_ashby}
+
+
+def fill_greenhouse_text(jobs: list[Job]) -> int:
+    """Greenhouse's job list has no descriptions: fetch them, only for jobs that passed the other
+    filters (~1 request each). Returns how many could not be fetched (those jobs are kept)."""
+    gh = [j for j in jobs if j.ats == "greenhouse" and not j.text]
+
+    def one(j: Job):
+        jid = j.url.rstrip("/").rsplit("/", 1)[-1]
+        d = get_json(f"https://boards-api.greenhouse.io/v1/boards/{j.slug}/jobs/{jid}")
+        j.text = (d or {}).get("content", "") if isinstance(d, dict) else ""
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        list(pool.map(one, gh))
+    return sum(1 for j in gh if not j.text)
 
 
 # ----------------------------------------------------------------------------- filters
@@ -173,6 +193,9 @@ def is_us(location: str) -> bool:
     if any(w in loc for w in US_WEAK):
         return True
     return loc.strip() in ("remote", "(remote)", "remote (remote)", "")   # plain "Remote": keep
+
+
+from eligibility import check as ineligible   # None = OK, else (reason, sentence) from the description
 
 
 def title_ok(title: str, keywords: list[str], exclude: list[str]) -> bool:
@@ -243,6 +266,17 @@ def main():
             continue
         seen |= {k1, k2}
         uniq.append(j)
+
+    # drop jobs whose description rules you out: US citizen / green card / clearance / no sponsorship
+    excluded, unchecked = [], 0
+    if cfg.get("exclude_ineligible", True):
+        print(f"Checking {len(uniq)} job descriptions for citizenship / clearance / no-sponsorship ...", flush=True)
+        unchecked = fill_greenhouse_text(uniq)
+        kept = []
+        for j in uniq:
+            r = ineligible(j.text) if j.text else None
+            (excluded.append((j, r)) if r else kept.append(j))
+        uniq = kept
     if cfg.get("h1b_sponsors_first"):
         uniq.sort(key=lambda j: (j.ats, j.slug.lower()) not in h1b)   # stable: keeps newest-first inside
 
@@ -267,6 +301,12 @@ def main():
             tag = f" · H-1B ({h1b[(j.ats, j.slug.lower())]} FY26)" if (j.ats, j.slug.lower()) in h1b else ""
             L.append(f"- **{j.company}** — {j.title} · {j.location or '?'} · "
                      f"{j.posted.astimezone():%b %d %H:%M}{tag} · [link]({j.url})")
+    E = [f"# Excluded by the description check — {datetime.now():%Y-%m-%d %H:%M}",
+         f"_{len(excluded)} jobs: the description requires US citizenship / a green card / a security clearance, "
+         "or says no visa sponsorship. If one is wrong, apply by hand and tell us the sentence._", ""]
+    for j, (reason, sentence) in excluded:
+        E.append(f"- **{j.company}** — {j.title} · {reason} · [link]({j.url})\n  > {sentence}")
+    (OUT / "excluded.md").write_text("\n".join(E) + "\n")
     (OUT / "history").mkdir(parents=True, exist_ok=True)
     (OUT / "jobs_latest.md").write_text("\n".join(L) + "\n")
     shutil.copy(OUT / "jobs_latest.md", OUT / "history" / f"jobs_{today}.md")
@@ -274,6 +314,13 @@ def main():
     print(f"\nDone in {time.time() - t0:.0f}s: {len(uniq)} jobs -> {n_batches} batches of {size}.")
     print(f"  List:    output/jobs_latest.md")
     print(f"  Batches: output/batches/1.txt ... {n_batches}.txt")
+    if cfg.get("exclude_ineligible", True):
+        by = {}
+        for _, (reason, _) in excluded:
+            by[reason] = by.get(reason, 0) + 1
+        print(f"  Excluded: output/excluded.md  ({len(excluded)}: "
+              + (", ".join(f"{n} {r}" for r, n in sorted(by.items(), key=lambda x: -x[1])) or "none") + ")"
+              + (f"  [{unchecked} descriptions could not be fetched; kept]" if unchecked else ""))
     if n_batches:
         print(f"\nNext: ./jobs open 1      (then ./jobs open 2, 3, ... up to {n_batches})")
 

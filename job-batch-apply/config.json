@@ -11,7 +11,9 @@
     "Machine Learning", "ML", "ML Engineer", "MLOps", "LLMOps", "NLP", "Deep Learning", "Computer Vision",
     "Data Scientist", "Research Scientist", "Research Engineer", "Applied Scientist",
     "Forward Deployed", "Field Engineer", "Solutions Engineer", "Solutions Architect",
-    "AI Consultant", "Deployment Engineer", "Agent", "Agentic", "RAG", "Prompt"
+    "AI Consultant", "Deployment Engineer", "Agent", "Agentic", "RAG", "Prompt",
+    "Document AI", "Document Intelligence", "Document Understanding", "Information Extraction",
+    "Clinical Data Engineer", "Health Data Engineer", "Healthcare Data Engineer"
   ],
 
   "exclude": [
