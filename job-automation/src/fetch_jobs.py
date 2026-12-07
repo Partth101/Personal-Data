@@ -200,13 +200,33 @@ from eligibility import check as ineligible   # None = OK, else (reason, sentenc
 
 
 # ----------------------------------------------------------------------------- main
+DISCOVERED = OUT / "discovered_companies.txt"   # boards found through Indeed (not in git)
+
+
 def load_companies() -> list[tuple[str, str]]:
-    out = []
-    for line in open(ROOT / "data" / "companies.txt"):
-        p = line.split()
-        if len(p) == 2 and not line.startswith("#") and p[0] in FETCHERS:
-            out.append((p[0], p[1]))
+    out, have = [], set()
+    for path in (ROOT / "data" / "companies.txt", DISCOVERED):
+        if not path.exists():
+            continue
+        for line in open(path):
+            p = line.split()
+            if len(p) == 2 and not line.startswith("#") and p[0] in FETCHERS and (p[0], p[1].lower()) not in have:
+                have.add((p[0], p[1].lower()))
+                out.append((p[0], p[1]))
     return out
+
+
+def clean_url(url: str) -> str:
+    """Greenhouse/Lever/Ashby links without tracking parameters, in the same form the scan produces."""
+    m = re.search(r"greenhouse\.io/([A-Za-z0-9_-]+)/jobs/(\d+)", url)
+    if m:
+        return f"https://job-boards.greenhouse.io/{m.group(1)}/jobs/{m.group(2)}"
+    m = re.search(r"greenhouse\.io/embed/job_app\?for=([A-Za-z0-9_-]+)&token=(\d+)", url)
+    if m:
+        return f"https://job-boards.greenhouse.io/{m.group(1)}/jobs/{m.group(2)}"
+    if "jobs.lever.co/" in url or "jobs.ashbyhq.com/" in url:
+        return url.split("?")[0].split("#")[0].removesuffix("/apply").removesuffix("/application")
+    return url
 
 
 def load_h1b() -> dict[tuple[str, str], int]:
@@ -217,12 +237,46 @@ def load_h1b() -> dict[tuple[str, str], int]:
             for r in csv.DictReader(open(f))}
 
 
+DEFAULT_TERMS = ["machine learning engineer", "ML engineer", "AI engineer", "applied scientist",
+                 "research scientist machine learning", "data scientist", "forward deployed engineer",
+                 "LLM engineer", "generative AI", "NLP engineer", "computer vision engineer", "deep learning",
+                 "MLOps engineer", "machine learning platform", "applied AI", "AI research engineer",
+                 "agentic AI", "AI architect"]
+
+SEEN = OUT / "seen.csv"
+
+
+def job_key(j) -> str:
+    return f"{j.company.lower()}|" + re.sub(r"\s+", " ", j.title.lower()).strip()
+
+
+def load_seen() -> set[str]:
+    """URLs + company|title keys listed by any earlier fetch."""
+    if not SEEN.exists():
+        return set()
+    with SEEN.open() as f:
+        return {k for r in csv.DictReader(f) for k in (r["url"], r["key"]) if k}
+
+
+def save_seen(jobs: list, day: str) -> None:
+    new = not SEEN.exists()
+    with SEEN.open("a", newline="") as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(["first_listed", "url", "key"])
+        for j in jobs:
+            w.writerow([day, j.url, job_key(j)])
+
+
 def main():
     cfg = json.load(open(ROOT / "config.json"))
     ap = argparse.ArgumentParser(description="Fetch recent jobs and split them into batches.")
     ap.add_argument("--hours", type=float, default=cfg.get("hours", 24))
     ap.add_argument("--h1b-only", action="store_true", help="only H-1B sponsoring companies")
     ap.add_argument("--limit", type=int, default=0, help="scan only the first N boards (quick test)")
+    ap.add_argument("--include-seen", action="store_true",
+                    help="also list jobs an earlier fetch already listed (ignores output/seen.csv)")
+    ap.add_argument("--no-indeed", action="store_true", help="skip the Indeed search (src/fetch_indeed.py)")
     a = ap.parse_args()
 
     companies = load_companies()
@@ -254,18 +308,52 @@ def main():
                 print(f"  {done:,}/{len(futs):,} boards  |  {len(jobs)} matching jobs  |  "
                       f"{time.time() - t0:.0f}s", flush=True)
 
+    # second source: Indeed. Greenhouse/Lever/Ashby links join the normal batches (and their board is
+    # remembered for the main scan); everything else goes to a by-hand list, never to ./jobs auto
+    others = []
+    if cfg.get("indeed", True) and not a.no_indeed and not a.limit and not a.h1b_only:
+        from fetch_indeed import indeed_jobs
+        print("Searching Indeed (Workday, company career sites, boards we don't know yet)...", flush=True)
+        known = {(at, sl.lower()) for at, sl in companies}
+        new_boards = set()
+        for r in indeed_jobs(cfg.get("indeed_terms", DEFAULT_TERMS), a.hours):
+            tier = title_tier(r["title"])
+            if not tier:
+                continue
+            if r["ats"] in FETCHERS:
+                j = Job(r["company"], r["title"], r["location"], r["ats"], r["slug"], clean_url(r["url"]), r["posted"])
+                j.tier, j.via_indeed = tier, True
+                jobs.append(j)
+                if (r["ats"], r["slug"].lower()) not in known:
+                    new_boards.add((r["ats"], r["slug"]))
+            elif tier == 1:
+                j = Job(r["company"], r["title"], r["location"], r["site"], "", r["url"], r["posted"])
+                j.tier = tier
+                others.append(j)
+        if new_boards:
+            with DISCOVERED.open("a") as f:
+                f.write("".join(f"{at} {sl}\n" for at, sl in sorted(new_boards)))
+            print(f"  Indeed: {len(new_boards)} new company boards added to output/discovered_companies.txt", flush=True)
+
     # de-duplicate (same link, or same company + title), newest first
     # ...and skip anything already submitted by ./jobs auto (output/applied.csv)
+    # ...and anything an earlier fetch already listed (output/seen.csv), so a wide look-back window
+    # (default 72h: survives a missed night, catches late-indexed boards) still shows each job ONCE
     seen, uniq = set(), []
     if (OUT / "applied.csv").exists():
         with (OUT / "applied.csv").open() as f:
             seen |= {r["url"] for r in csv.DictReader(f)}
+    ledger = load_seen()
+    n_before = len(jobs)
+    if not a.include_seen:
+        seen |= ledger
     for j in sorted(jobs, key=lambda j: j.posted, reverse=True):
-        k1, k2 = j.url, (j.company.lower(), re.sub(r"\s+", " ", j.title.lower()).strip())
+        k1, k2 = j.url, job_key(j)
         if k1 in seen or k2 in seen:
             continue
         seen |= {k1, k2}
         uniq.append(j)
+    n_already = n_before - len(uniq)
 
     # drop jobs whose description rules you out: US citizen / green card / clearance / no sponsorship
     excluded, unchecked = [], 0
@@ -279,6 +367,14 @@ def main():
         uniq = kept
     # generic Solutions/Sales Engineer, MTS etc. with no AI word in the title: list them for a
     # human skim, but keep them OUT of the batches so ./jobs auto never submits to them
+    other_uniq = []
+    for j in others:
+        k1, k2 = j.url, job_key(j)
+        if k1 in seen or k2 in seen:
+            continue
+        seen |= {k1, k2}
+        other_uniq.append(j)
+    others = other_uniq
     skim = [j for j in uniq if j.tier == 2]
     uniq = [j for j in uniq if j.tier == 1]
     if cfg.get("h1b_sponsors_first"):
@@ -287,7 +383,15 @@ def main():
     # batches
     size = int(cfg.get("batch_size", 30))
     bdir = OUT / "batches"
+    today = datetime.now().strftime("%Y-%m-%d")
     if bdir.exists():
+        # links the last run left unsubmitted won't come back (they are in seen.csv): keep a copy
+        left = [l.strip() for f in sorted(bdir.glob("*.txt")) for l in f.read_text().splitlines()
+                if l.strip().startswith("http")]
+        if left:
+            (OUT / "history").mkdir(parents=True, exist_ok=True)
+            with (OUT / "history" / f"unapplied_before_{today}.txt").open("a") as f:
+                f.write("".join(u + "\n" for u in left))
         shutil.rmtree(bdir)
     bdir.mkdir(parents=True)
     n_batches = 0
@@ -295,21 +399,38 @@ def main():
         n_batches += 1
         (bdir / f"{n_batches}.txt").write_text("\n".join(j.url for j in uniq[i:i + size]) + "\n")
 
+    odir = OUT / "other"
+    if odir.exists():
+        shutil.rmtree(odir)
+    odir.mkdir(parents=True)
+    n_other = 0
+    for i in range(0, len(others), size):
+        n_other += 1
+        (odir / f"{n_other}.txt").write_text("\n".join(j.url for j in others[i:i + size]) + "\n")
+
+    save_seen(uniq + skim + others, today)
+
     # readable list
-    today = datetime.now().strftime("%Y-%m-%d")
-    L = [f"# Jobs posted in the last {a.hours:g}h — fetched {datetime.now():%Y-%m-%d %H:%M}",
-         f"_{len(uniq)} jobs · {n_batches} batches of {size} · open a batch with `./jobs open <number>`_", ""]
+    L = [f"# New jobs posted in the last {a.hours:g}h — fetched {datetime.now():%Y-%m-%d %H:%M}",
+         f"_{len(uniq)} new jobs ({n_already} skipped: listed by an earlier fetch, submitted, or duplicate) · {n_batches} batches of {size} · open a batch with `./jobs open <number>`_", ""]
     for b in range(n_batches):
         L.append(f"\n## Batch {b + 1}  —  `./jobs open {b + 1}`\n")
         for j in uniq[b * size:(b + 1) * size]:
             tag = f" · H-1B ({h1b[(j.ats, j.slug.lower())]} FY26)" if (j.ats, j.slug.lower()) in h1b else ""
-            L.append(f"- **{j.company}** — {j.title} · {j.location or '?'} · "
-                     f"{j.posted.astimezone():%b %d %H:%M}{tag} · [link]({j.url})")
+            when = "via Indeed" if getattr(j, "via_indeed", False) else f"{j.posted.astimezone():%b %d %H:%M}"
+            L.append(f"- **{j.company}** — {j.title} · {j.location or '?'} · {when}{tag} · [link]({j.url})")
     if skim:
         L.append(f"\n## Skim only — generic presales / MTS, no AI word in title ({len(skim)}, not in batches)\n")
         for j in skim:
             L.append(f"- **{j.company}** — {j.title} · {j.location or '?'} · "
                      f"{j.posted.astimezone():%b %d %H:%M} · [link]({j.url})")
+    if others:
+        L.append(f"\n## Other sites — apply by hand ({len(others)}, from Indeed; Workday/company career "
+                 f"sites, never auto-submitted)  —  `./jobs open output/other/1.txt`\n")
+        for b in range(n_other):
+            L.append(f"\n### output/other/{b + 1}.txt\n")
+            for j in others[b * size:(b + 1) * size]:
+                L.append(f"- **{j.company}** — {j.title} · {j.location or '?'} · {j.ats} · [link]({j.url})")
     (OUT / "skim.txt").write_text("".join(j.url + "\n" for j in skim))
     E = [f"# Excluded by the description check — {datetime.now():%Y-%m-%d %H:%M}",
          f"_{len(excluded)} jobs: the description requires US citizenship / a green card / a security clearance, "
@@ -321,10 +442,13 @@ def main():
     (OUT / "jobs_latest.md").write_text("\n".join(L) + "\n")
     shutil.copy(OUT / "jobs_latest.md", OUT / "history" / f"jobs_{today}.md")
 
-    print(f"\nDone in {time.time() - t0:.0f}s: {len(uniq)} jobs -> {n_batches} batches of {size}.")
+    print(f"\nDone in {time.time() - t0:.0f}s: {len(uniq)} new jobs -> {n_batches} batches of {size} "
+          f"({n_already} skipped: already listed by an earlier fetch, submitted, or duplicate).")
     print(f"  List:    output/jobs_latest.md")
-    print(f"  Batches: output/batches/1.txt ... {n_batches}.txt")
+    print(f"  Batches: output/batches/1.txt ... {n_batches}.txt" if n_batches else "  Batches: none (no new jobs)")
     print(f"  Skim:    output/skim.txt  ({len(skim)} generic presales roles, never auto-applied)")
+    print(f"  By hand: output/other/1.txt ... {n_other}.txt  ({len(others)} jobs on Workday / company "
+          f"career sites, from Indeed; ./jobs open output/other/1.txt)" if n_other else "  By hand: none")
     if cfg.get("exclude_ineligible", True):
         by = {}
         for _, (reason, _) in excluded:

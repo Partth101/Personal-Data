@@ -338,7 +338,9 @@ async def run(dry_run: bool, chunk: int, max_submits: int, limit: int = 0) -> No
     from playwright.async_api import async_playwright
     files = sorted(BATCHES.glob("*.txt"), key=lambda p: int(p.stem) if p.stem.isdigit() else 0)
     if not files:
-        sys.exit("No batches. Run ./jobs fetch first.")
+        # not an error: a fetch that found no new jobs leaves no batches (nightly should still succeed)
+        print("No batches: nothing new to apply to (or run ./jobs fetch first).")
+        return
     applied = load_applied()
     urls, seen = [], set()
     for f in files:

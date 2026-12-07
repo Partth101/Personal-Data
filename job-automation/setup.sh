@@ -5,10 +5,10 @@ set -e
 cd "$(dirname "$0")"
 
 PY=""
-for c in python3.13 python3.12 python3.11 python3.10 python3.9 python3; do
-  if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 9))'; then PY="$c"; break; fi
+for c in python3.13 python3.12 python3.11 python3.10 python3; do
+  if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then PY="$c"; break; fi
 done
-[ -n "$PY" ] || { echo "Python 3.9+ not found. See README > Prerequisites."; exit 1; }
+[ -n "$PY" ] || { echo "Python 3.10+ not found. See README > Prerequisites."; exit 1; }
 echo "==> Using $($PY --version)"
 
 if ! "$PY" -m venv .venv 2>/dev/null; then
@@ -40,6 +40,6 @@ mkdir -p output/logs
 echo
 echo "Setup done. Next:"
 echo "  ./jobs open 1             # first time: opens Chrome -> install Jobright + log in (one time)"
-echo "  ./jobs fetch              # get jobs from the last 24h, split into batches of 30"
+echo "  ./jobs fetch              # get new jobs (boards + Indeed), split into batches of 30"
 echo "  ./jobs auto --dry-run     # test the unattended mode without submitting"
 echo "  ./jobs schedule 03:00     # run fetch + auto every night"
